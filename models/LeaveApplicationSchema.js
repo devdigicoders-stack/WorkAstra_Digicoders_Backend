@@ -18,6 +18,11 @@ const LeaveApplicationSchema = new mongoose.Schema({
     rejectionReason: { type: String },
     isHalfDay: { type: Boolean, default: false },
     halfDayType: { type: String, enum: ["first_half", "second_half"] },
+    halfDayDates: [{
+        date: { type: String, required: true }, // "YYYY-MM-DD"
+        halfDayType: { type: String, enum: ["first_half", "second_half"], required: true },
+        _id: false
+    }],
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, // admin if bulk assigned
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
 }, { timestamps: true });

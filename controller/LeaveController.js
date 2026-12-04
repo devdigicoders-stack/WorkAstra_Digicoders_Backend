@@ -9,19 +9,19 @@ import { getSubordinateIds } from "../utills/hierarchyHelper.js";
 // ── helpers ───────────────────────────────────────────────────────────────────
 const getUser = (userId) => User.findById(userId).select("companyId branch role").populate("role", "name");
 
-const countWorkingDays = async (fromDate, toDate, companyId, weekOff = [0, 6]) => {
+const getWorkingDateSet = async (fromDate, toDate, companyId, weekOff = [0, 6]) => {
     const holidays = await Holiday.find({ companyId, date: { $gte: fromDate, $lte: toDate } }).select("date");
     const holidaySet = new Set(holidays.map(h => h.date));
-    let count = 0;
+    const workingDates = new Set();
     const cur = new Date(fromDate);
     const end = new Date(toDate);
     while (cur <= end) {
         const day = cur.getDay();
         const ds = cur.toISOString().split("T")[0];
-        if (!weekOff.includes(day) && !holidaySet.has(ds)) count++;
+        if (!weekOff.includes(day) && !holidaySet.has(ds)) workingDates.add(ds);
         cur.setDate(cur.getDate() + 1);
     }
-    return count;
+    return workingDates;
 };
 
 // ── Leave Balance ─────────────────────────────────────────────────────────────
@@ -150,7 +150,7 @@ export const bulkAssignLeaveBalance = async (req, res) => {
 // POST /api/leaves/apply
 export const applyLeave = async (req, res) => {
     try {
-        const { leaveTypeId, fromDate, toDate, reason, isHalfDay, halfDayType } = req.body;
+        const { leaveTypeId, fromDate, toDate, reason, isHalfDay, halfDayType, halfDayDates } = req.body;
         const userId = req.user.userId;
 
         // Validate dates
@@ -170,8 +170,27 @@ export const applyLeave = async (req, res) => {
             if (shift?.weekOff?.length) weekOff = shift.weekOff;
         }
 
-        // #3 — count only working days (excludes weekoffs + holidays)
-        const days = isHalfDay ? 0.5 : await countWorkingDays(fromDate, toDate, u.companyId, weekOff);
+        // #3 — count only working days (excludes weekoffs + holidays) & subtract per-date half days
+        const workingDateSet = await getWorkingDateSet(fromDate, toDate, u.companyId, weekOff);
+        const sanitizedHalfDayDates = [];
+        if (!isHalfDay && Array.isArray(halfDayDates)) {
+            const seen = new Set();
+            for (const item of halfDayDates) {
+                if (
+                    item &&
+                    typeof item.date === "string" &&
+                    workingDateSet.has(item.date) &&
+                    ["first_half", "second_half"].includes(item.halfDayType) &&
+                    !seen.has(item.date)
+                ) {
+                    seen.add(item.date);
+                    sanitizedHalfDayDates.push({ date: item.date, halfDayType: item.halfDayType });
+                }
+            }
+        }
+        const days = isHalfDay
+            ? 0.5
+            : Math.max(0, workingDateSet.size - sanitizedHalfDayDates.length * 0.5);
         if (days <= 0)
             return res.status(400).json({ message: "No working days in selected range (all days are holidays or week-offs)", success: false });
 
@@ -206,6 +225,7 @@ export const applyLeave = async (req, res) => {
         const app = await LeaveApplication.create({
             userId, leaveTypeId, companyId: u.companyId,
             fromDate, toDate, days, reason, isHalfDay, halfDayType,
+            halfDayDates: sanitizedHalfDayDates,
             createdBy: userId,
         });
 
