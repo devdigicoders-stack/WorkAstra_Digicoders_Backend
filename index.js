@@ -23,6 +23,8 @@ import TaskRoute from './route/TaskRoute.js'
 import LeadRoute from './route/LeadRoute.js'
 import QuoteRoute from './route/QuoteRoute.js'
 import QuoteProfileRoute from './route/QuoteProfileRoute.js'
+import InvoiceRoute from './route/InvoiceRoute.js'
+import ExpenseRoute from './route/ExpenseRoute.js'
 import cookieParser from 'cookie-parser'
 import { startScheduler } from './utills/scheduler.js'
 import { ensureCompanyPins } from './utills/ensureCompanyPins.js'
@@ -30,6 +32,7 @@ import startAttendanceCron from './cron/attendanceCron.js'
 import startWishesCron from './cron/wishesCron.js'
 import startReminderCron from './cron/reminderCron.js'
 import startPerformanceCron from './cron/performanceCron.js'
+import startAttendanceReminderCron from './cron/attendanceReminderCron.js'
 import PolicyRoute from './route/PolicyRoute.js'
 import NdaRoute from './route/NdaRoute.js'
 import OnboardingRoute from './route/OnboardingRoute.js'
@@ -113,6 +116,8 @@ app.use('/api/resignations', ResignationRoute);
 app.use('/api/performance', PerformanceRoute);
 app.use('/api/penalty-dates', PenaltyDateRoute);
 app.use('/api/branches', BranchRoute);
+app.use('/api/invoices', InvoiceRoute);
+app.use('/api/expenses', ExpenseRoute);
 
 app.get('/', (req, res) => {
     res.send("API is running")
@@ -135,6 +140,7 @@ const server = app.listen(EnvData.PORT, async () => {
     startWishesCron()
     startReminderCron()
     startPerformanceCron()
+    startAttendanceReminderCron()
     console.log(`Server is running on port ${EnvData.PORT}`)
 })
 

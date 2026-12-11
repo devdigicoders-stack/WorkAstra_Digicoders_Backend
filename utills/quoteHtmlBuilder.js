@@ -95,6 +95,7 @@ export const buildQuoteHtml = (quote, lead, options = {}) => {
     }
     let finalQrUrl = quoteQrUrl || b.paymentQr?.url || b.paymentQrUrl || localQrUrl;
     if (!logoUrl) logoUrl = b.logoUrl || `${baseUrl}/logo1.png`;
+    const proposalNo = quote.proposalNumber || `DC-PROP-${new Date(quote.createdAt || Date.now()).getFullYear()}-${String(quote._id || "").slice(-4).toUpperCase()}`;
     const phCtx = options.placeholderContext || null;
     const ph = (text) => esc(phCtx ? applyQuotePlaceholders(String(text), phCtx) : String(text));
 
@@ -260,7 +261,8 @@ export const buildQuoteHtml = (quote, lead, options = {}) => {
         * { box-sizing: border-box; }
         html, body { 
             margin: 0; padding: 0; width: 330mm; height: 205mm; color: #000; background: #f2f2f2; 
-            font-family: 'Roboto', sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; 
+            font-family: 'Roboto', sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+            counter-reset: pageNum;
         }
         
         .page-break { page-break-before: always; break-before: page; }
@@ -269,6 +271,17 @@ export const buildQuoteHtml = (quote, lead, options = {}) => {
             width: 330mm; height: 205mm; position: relative; overflow: hidden;
             background-color: #f4f4f4; /* Lighter background matching the reference */
             padding: 20mm 20mm 20mm 35mm; /* Padding for the 30mm wave */
+            counter-increment: pageNum;
+        }
+        .page-container::after {
+            content: "Page " counter(pageNum);
+            position: absolute;
+            bottom: 7mm;
+            right: 12mm;
+            font-size: 13px;
+            font-weight: 700;
+            color: #4b5563;
+            z-index: 5;
         }
         
         /* The Wave Background */
@@ -339,6 +352,9 @@ export const buildQuoteHtml = (quote, lead, options = {}) => {
     <!-- Page 1: Title -->
     <div class="page-container title-page-bg">
         <div class="content-layer title-page">
+            <div style="position:absolute; top:0; right:0; background:#25140b; color:#f7bb54; padding:8px 18px; border-radius:8px; font-size:16px; font-weight:700; letter-spacing:0.5px;">
+                Proposal No: ${esc(proposalNo)}
+            </div>
             <img src="${logoUrl}" alt="Logo" class="main-logo" onerror="this.style.display='none'" />
             <div class="title-bottom">
                 <div class="title-text">Proposal For <span style="text-decoration: underline;">${esc(proposedLabel)}</span> from #TeamDigiCoders</div>
@@ -423,6 +439,35 @@ export const buildQuoteHtml = (quote, lead, options = {}) => {
     ${costingHtml}
 
     ${notesHtml}
+
+    <!-- Our Policies -->
+    <div class="page-break"></div>
+    <div class="page-container">
+        <div class="content-layer">
+            <h1 class="page-title" style="font-weight:bold; margin-bottom:10px;">Our Policies</h1>
+            <ul style="list-style:none; padding-left:0; margin:0; font-size:13.5px; line-height:1.45; color:#111;">
+                <li style="margin-bottom:5px;">❖ This proposal serves as the final confirmation to initiate development.</li>
+                <li style="margin-bottom:5px;">❖ Development work will commence only after receipt of the agreed <strong>advance payment</strong> and submission of all <strong>necessary project details</strong> including (but not limited to) business details, required documents, logo, company profile, contact information, and product/service details.</li>
+                <li style="margin-bottom:5px;">❖ The total project cost is <strong>Offer Price + 18% GST</strong>. A GST invoice will be provided.</li>
+                <li style="margin-bottom:5px;">❖ The project will be published or delivered only after <strong>full payment</strong> is received.</li>
+                <li style="margin-bottom:5px;">❖ Payments made are <strong>non-refundable and non-transferable</strong> under any circumstances.</li>
+                <li style="margin-bottom:5px;">❖ Charges for paid APIs, third-party tools, or integrations (if required) will be borne by the client.</li>
+                <li style="margin-bottom:5px;">❖ The quoted price is based on the scope of work as per the finalized requirement list.</li>
+                <li style="margin-bottom:5px;">❖ Any change in modules, features, or additional requirements will result in <strong>revised charges</strong>.</li>
+                <li style="margin-bottom:5px;">❖ If additional modules/pages are requested in the future, charges will apply as per the updated scope.</li>
+                <li style="margin-bottom:5px;">❖ After successful completion and delivery, the first <strong>six (6) months of maintenance</strong> will be provided <strong>free of cost</strong>.</li>
+                <li style="margin-bottom:5px;">❖ Post this period, <strong>annual maintenance charges (AMC)</strong> will be <strong>25% of the total development cost</strong>.</li>
+                <li style="margin-bottom:5px;">❖ Maintenance includes ensuring the smooth functioning of the existing modules and providing technical support/training, but <strong>does not cover upgrades, redesign, or development of new features</strong>.</li>
+                <li style="margin-bottom:5px;">❖ The <strong>source code remains the property of the client</strong> but will be secured and maintained by DigiCoders Technologies.</li>
+                <li style="margin-bottom:5px;">❖ If the client requires delivery of the source code, an additional <strong>30% of the total development charges</strong> will apply.</li>
+                <li style="margin-bottom:5px;">❖ However, if the client continues with our AMC for <strong>three (3) consecutive years</strong> (excluding the initial 6-month free maintenance period), the source code will be delivered at <strong>no additional cost</strong>.</li>
+                <li style="margin-bottom:5px;">❖ If the client wishes to cancel or stop work during the development phase, they must pay for the modules already completed.</li>
+                <li style="margin-bottom:5px;">❖ In case all modules are completed and delivery is delayed due to <strong>pending payment from the client or any required information/documents</strong>, such delay will <strong>not</strong> be considered in the agreed development timeline.</li>
+                <li style="margin-bottom:5px;">❖ Both parties agree to maintain confidentiality of all shared information, data, and business details related to the project.</li>
+                <li style="margin-bottom:5px;">❖ DigiCoders Technologies reserves the right to update or modify these terms and conditions. For the latest version, please refer to our website: <a href="https://www.digicoders.in" style="color:#0284c7;">www.digicoders.in</a></li>
+            </ul>
+        </div>
+    </div>
 
     <!-- Payment Terms -->
     <div class="page-break"></div>

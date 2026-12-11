@@ -12,6 +12,13 @@ const isProjectAdmin = (project, userId, userRole, userPermissions) =>
     project.createdBy._id?.toString() === userId ||
     project.createdBy.toString() === userId;
 
+const canViewProjectPrice = (req) => {
+    const roleName = (req.user?.role || "").toLowerCase();
+    if (roleName === "super_admin" || roleName === "admin" || roleName === "client") return true;
+    const perms = req.user?.permissions || [];
+    return perms.some(p => ["MANAGE_PAYMENTS", "CREATE_PROJECT", "VIEW_ALL_PROJECTS"].includes(p));
+};
+
 const populateBundles = (query) => query.populate([
     { path: "fileBundles.uploadedBy", select: "firstName lastName" },
     { path: "fileBundles.sharedWith.user", select: "firstName lastName profilePic" },
@@ -125,8 +132,13 @@ export const getProjects = async (req, res) => {
             }
         }
 
+        const showPrice = canViewProjectPrice(req);
         const enrichedProjects = projects.map(p => {
             const pObj = decryptProjectRecord(p);
+            if (!showPrice) {
+                delete pObj.price;
+                delete pObj.receivedAmount;
+            }
             const stats = taskMap[p._id.toString()] || { total: 0, done: 0, pending: 0 };
             pObj.tasksCount = stats.total;
             pObj.completedTasksCount = stats.done;
@@ -159,7 +171,12 @@ export const getProjectById = async (req, res) => {
         if (!isAdmin && !isMember && !isCreator && !isClient)
             return res.status(403).json({ success: false, message: "Access denied" });
 
-        res.json({ success: true, data: decryptProjectRecord(project) });
+        const pObj = decryptProjectRecord(project);
+        if (!canViewProjectPrice(req)) {
+            delete pObj.price;
+            delete pObj.receivedAmount;
+        }
+        res.json({ success: true, data: pObj });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }
@@ -168,11 +185,16 @@ export const getProjectById = async (req, res) => {
 export const updateProject = async (req, res) => {
     try {
         const updateData = { ...req.body, updatedBy: req.user.userId };
-        if (updateData.price !== undefined) {
-            updateData.price = encryptField(Number(updateData.price) || 0);
-        }
-        if (updateData.receivedAmount !== undefined) {
-            updateData.receivedAmount = encryptField(Number(updateData.receivedAmount) || 0);
+        if (!canViewProjectPrice(req)) {
+            delete updateData.price;
+            delete updateData.receivedAmount;
+        } else {
+            if (updateData.price !== undefined) {
+                updateData.price = encryptField(Number(updateData.price) || 0);
+            }
+            if (updateData.receivedAmount !== undefined) {
+                updateData.receivedAmount = encryptField(Number(updateData.receivedAmount) || 0);
+            }
         }
 
         const existing = await Project.findById(req.params.id);
@@ -209,7 +231,12 @@ export const updateProject = async (req, res) => {
             });
         }
 
-        res.json({ success: true, data: decryptProjectRecord(project) });
+        const pObj = decryptProjectRecord(project);
+        if (!canViewProjectPrice(req)) {
+            delete pObj.price;
+            delete pObj.receivedAmount;
+        }
+        res.json({ success: true, data: pObj });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }

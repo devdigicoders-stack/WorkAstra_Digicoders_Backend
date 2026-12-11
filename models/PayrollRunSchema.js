@@ -38,6 +38,16 @@ const PayrollRunSchema = new mongoose.Schema({
     paidAt:      { type: Date },
     remarks:     { type: String },
 
+    // Payslip download approval workflow (employee sees SAMPLE watermark until approved)
+    downloadStatus: {
+        type: String,
+        enum: ["none", "requested", "approved", "rejected"],
+        default: "none",
+    },
+    downloadRequestedAt: { type: Date },
+    downloadApprovedBy:  { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    downloadApprovedAt:  { type: Date },
+
     createdBy:   { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     updatedBy:   { type: mongoose.Schema.Types.ObjectId, ref: "User" },
 }, { timestamps: true });

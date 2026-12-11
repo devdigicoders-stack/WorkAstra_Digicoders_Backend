@@ -86,6 +86,16 @@ const QuoteSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: "QuoteProfile",
     },
+    proposalNumber: {
+        type: String,
+        trim: true,
+        index: true,
+    },
+    proposalPdf: {
+        url: { type: String, trim: true },
+        publicId: { type: String, trim: true },
+        name: { type: String, trim: true },
+    },
     title: {
         type: String,
         default: "Project Quote",

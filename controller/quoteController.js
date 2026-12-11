@@ -18,6 +18,7 @@ import {
     sanitizePdfFilename,
 } from "../config/quoteEmailTemplates.js";
 import EnvData from "../config/EnvData.js";
+import { uploadToCloudinary } from "../middleware/multer.js";
 
 const VALID_STATUSES = ["draft", "sent", "accepted", "rejected"];
 
@@ -142,6 +143,12 @@ const resolveDefaultQuoteProfileId = async (companyId) => {
     return profile?._id ?? null;
 };
 
+const generateProposalNumber = async (companyId) => {
+    const year = new Date().getFullYear();
+    const count = await Quote.countDocuments(companyId ? { companyId } : {});
+    return `DC-PROP-${year}-${String(count + 1).padStart(4, "0")}`;
+};
+
 export const createQuote = async (req, res) => {
     try {
         const {
@@ -177,10 +184,12 @@ export const createQuote = async (req, res) => {
         const totals = calcTotals(cleanPages, cleanReqs);
         const profileId =
             quoteProfileId || (await resolveDefaultQuoteProfileId(companyId)) || undefined;
+        const proposalNumber = await generateProposalNumber(companyId);
 
         const quote = new Quote({
             leadId,
             companyId,
+            proposalNumber,
             title: title?.trim() || "Project Quote",
             proposedSystemCategory: proposedSystemCategory || "Website",
             proposedSystemOther: proposedSystemOther?.trim() || "",
@@ -218,6 +227,62 @@ export const createQuote = async (req, res) => {
     } catch (error) {
         console.error("Error creating quote:", error);
         res.status(500).json({ message: "Failed to create quote", success: false, error: error.message });
+    }
+};
+
+export const uploadProposalPdf = async (req, res) => {
+    try {
+        const { leadId, title, grandTotal, notes, companyId: bodyCompanyId } = req.body;
+        const companyId = bodyCompanyId || req.user.company || null;
+        const userId = req.user.userId;
+
+        if (!req.file) {
+            return res.status(400).json({ message: "Proposal PDF file is required", success: false });
+        }
+        const lead = await Lead.findById(leadId);
+        if (!lead) {
+            return res.status(404).json({ message: "Lead not found", success: false });
+        }
+
+        const uploaded = await uploadToCloudinary(req.file, "proposals");
+
+        const proposalNumber = await generateProposalNumber(lead.companyId || companyId);
+        const amountNum = Number(grandTotal) || 0;
+
+        const quote = await Quote.create({
+            leadId: lead._id,
+            companyId: lead.companyId || companyId,
+            proposalNumber,
+            title: title?.trim() || req.file.originalname.replace(/\.pdf$/i, "") || "Uploaded Proposal",
+            proposedSystemCategory: "PDF Proposal",
+            proposedSystem: "Uploaded Proposal Document",
+            systemName: lead.orgName || "Project Proposal",
+            pages: [],
+            techStack: [],
+            otherRequirements: [],
+            totalPagesCost: amountNum,
+            totalRequirementsCost: 0,
+            grandTotal: amountNum,
+            notes: notes?.trim() || "",
+            proposalPdf: {
+                url: uploaded.url,
+                publicId: uploaded.publicId,
+                name: req.file.originalname,
+            },
+            status: "sent",
+            createdBy: userId,
+            activityLog: [{
+                action: "created",
+                performedBy: userId,
+                performedAt: new Date(),
+                summary: `Uploaded PDF proposal (${req.file.originalname})`,
+            }],
+        });
+
+        res.status(201).json({ quote, message: "PDF proposal uploaded & attached", success: true });
+    } catch (error) {
+        console.error("Error uploading proposal PDF:", error);
+        res.status(500).json({ message: "Failed to upload proposal PDF", success: false });
     }
 };
 

@@ -605,3 +605,88 @@ export const addManualAdjustment = async (req, res) => {
         res.status(500).json({ message: err.message, success: false });
     }
 };
+
+// POST /api/payroll/run/:id/request-download — employee requests clean payslip download
+export const requestPayslipDownload = async (req, res) => {
+    try {
+        const run = await PayrollRun.findOne({ _id: req.params.id, userId: req.user.userId });
+        if (!run) return res.status(404).json({ message: "Payslip not found", success: false });
+        if (run.status === "draft") {
+            return res.status(400).json({ message: "Cannot request download for draft payslip", success: false });
+        }
+        if (run.downloadStatus === "approved") {
+            return res.status(200).json({ message: "Payslip download is already approved", downloadStatus: "approved", success: true });
+        }
+
+        run.downloadStatus = "requested";
+        run.downloadRequestedAt = new Date();
+        run.updatedBy = req.user.userId;
+        await run.save();
+
+        const reqUser = await User.findById(req.user.userId).select("firstName lastName companyId");
+        const adminRoles = await Role.find({ name: { $in: ["super_admin", "admin", "HR Executive"] } }).select("_id").lean();
+        const admins = await User.find({
+            role: { $in: adminRoles.map(r => r._id) },
+            companyId: reqUser?.companyId || run.companyId,
+            isActive: true,
+        }).select("_id").lean();
+
+        if (admins.length > 0) {
+            await createNotification({
+                userId: admins.map(a => a._id),
+                title: "Payslip Download Request",
+                message: `${reqUser?.firstName || "An employee"} ${reqUser?.lastName || ""} requested approval to download salary slip (${run.month}).`,
+                type: "payroll",
+                link: "/payroll",
+                createdBy: req.user.userId,
+            });
+        }
+
+        res.status(200).json({ message: "Download approval request sent to Admin/HR", downloadStatus: "requested", success: true });
+    } catch (err) {
+        res.status(500).json({ message: err.message, success: false });
+    }
+};
+
+// PATCH /api/payroll/run/:id/approve-download — admin approves clean payslip download
+export const approvePayslipDownload = async (req, res) => {
+    try {
+        const run = await PayrollRun.findById(req.params.id);
+        if (!run) return res.status(404).json({ message: "Payslip not found", success: false });
+
+        run.downloadStatus = "approved";
+        run.downloadApprovedBy = req.user.userId;
+        run.downloadApprovedAt = new Date();
+        run.updatedBy = req.user.userId;
+        await run.save();
+
+        await createNotification({
+            userId: run.userId,
+            title: "Salary Slip Approved for Download",
+            message: `Your salary slip for ${run.month} is now approved for clean download.`,
+            type: "payroll",
+            link: "/payroll",
+            createdBy: req.user.userId,
+        });
+
+        res.status(200).json({ message: "Payslip download approved", downloadStatus: "approved", success: true });
+    } catch (err) {
+        res.status(500).json({ message: err.message, success: false });
+    }
+};
+
+// PATCH /api/payroll/run/:id/reject-download — admin rejects payslip download request
+export const rejectPayslipDownload = async (req, res) => {
+    try {
+        const run = await PayrollRun.findById(req.params.id);
+        if (!run) return res.status(404).json({ message: "Payslip not found", success: false });
+
+        run.downloadStatus = "rejected";
+        run.updatedBy = req.user.userId;
+        await run.save();
+
+        res.status(200).json({ message: "Payslip download request rejected", downloadStatus: "rejected", success: true });
+    } catch (err) {
+        res.status(500).json({ message: err.message, success: false });
+    }
+};

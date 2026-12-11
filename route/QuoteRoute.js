@@ -12,13 +12,18 @@ import {
     addQuoteFollowUp,
     updateQuoteFollowUp,
     getClientQuotes,
+    uploadProposalPdf,
 } from "../controller/quoteController.js";
 import { protect } from "../middleware/authMiddleware.js";
+import upload from "../middleware/multer.js";
 
 const router = express.Router();
 
 // Create a new quote
 router.post("/", protect, createQuote);
+
+// Upload a PDF proposal and attach to lead (supports multiple proposals per lead)
+router.post("/upload-pdf", protect, upload.single("pdf"), uploadProposalPdf);
 
 // Get all quotes for the company (tracker page)
 router.get("/", protect, getAllQuotes);

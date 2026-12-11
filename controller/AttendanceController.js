@@ -84,6 +84,19 @@ const resolveCheckInStatus = (nowUtc, shift) => {
     return nowUtc > allowedUntil ? "late" : "present";
 };
 
+// Compute minutes late relative to shift start (IST) for a given check-in timestamp
+const computeLateMinutes = (checkInDate, shift, dateStr) => {
+    if (!checkInDate) return 0;
+    const refDate = new Date(checkInDate);
+    const targetDateStr = dateStr || new Date(refDate.getTime() + 5.5 * 3600000).toISOString().split("T")[0];
+    const startStr = shift?.startTime || "09:30";
+    const shiftStart = parseDateTimeIST(targetDateStr, startStr);
+    const grace = shift ? (shift.gracePeriod || 0) + (shift.lateThreshold || 0) : 0;
+    const allowedUntil = new Date(shiftStart.getTime() + grace * 60000);
+    if (refDate <= allowedUntil) return 0;
+    return Math.max(1, Math.round((refDate - shiftStart) / 60000));
+};
+
 const resolveCheckOutStatus = (nowUtc, shift, currentStatus) => {
     if (!shift) return currentStatus;
     const shiftEnd = shiftTimeToDate(shift.endTime);
@@ -326,9 +339,13 @@ export const getTodayAttendance = async (req, res) => {
     try {
         const userId = req.user.userId;
         const record = await Attendance.findOne({ userId, date: todayDate() })
-            .populate("workShiftId", "name startTime endTime")
+            .populate("workShiftId", "name startTime endTime gracePeriod lateThreshold")
             .populate("createdBy", "firstName lastName");
-        res.status(200).json({ record: record || null, success: true });
+        if (!record) return res.status(200).json({ record: null, success: true });
+        const obj = record.toObject();
+        const firstCheckIn = obj.punches?.[0]?.checkIn || obj.checkIn;
+        obj.lateByMinutes = firstCheckIn ? computeLateMinutes(firstCheckIn, obj.workShiftId, obj.date) : 0;
+        res.status(200).json({ record: obj, success: true });
     } catch (error) {
         res.status(500).json({ message: "Error fetching today attendance", success: false });
     }
@@ -617,11 +634,18 @@ export const getCompanyAttendance = async (req, res) => {
                 populate: { path: "role", select: "name" }
             })
             .populate("companyId", "name")
-            .populate("workShiftId", "name startTime endTime")
+            .populate("workShiftId", "name startTime endTime gracePeriod lateThreshold")
             .populate("createdBy", "firstName lastName")
             .sort({ date: -1, checkIn: -1 });
 
-        const filteredRecords = records.filter(r => r.userId && r.userId.role?.name?.toLowerCase() !== "client");
+        const filteredRecords = records
+            .filter(r => r.userId && r.userId.role?.name?.toLowerCase() !== "client")
+            .map(r => {
+                const obj = r.toObject();
+                const firstCheckIn = obj.punches?.[0]?.checkIn || obj.checkIn;
+                obj.lateByMinutes = firstCheckIn ? computeLateMinutes(firstCheckIn, obj.workShiftId, obj.date) : 0;
+                return obj;
+            });
 
         res.status(200).json({ records: filteredRecords, success: true });
     } catch (error) {

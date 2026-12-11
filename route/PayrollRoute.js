@@ -8,6 +8,7 @@ import {
     generatePayroll, getPayrollRuns, getMyPayslips,
     approvePayroll, bulkApprovePayroll, markPayrollPaid, bulkMarkPaid,
     deletePayrollRun, getPayrollSummary, addManualAdjustment,
+    requestPayslipDownload, approvePayslipDownload, rejectPayslipDownload,
 } from "../controller/PayrollController.js";
 
 const router = express.Router();
@@ -30,7 +31,10 @@ router.patch("/run/:id/mark-paid",         protect, hasPermission("APPROVE_PAYRO
 router.patch("/run/:id/adjustment",        protect, hasPermission("MANAGE_PAYROLL"), addManualAdjustment);
 router.delete("/run/:id",                  protect, hasPermission("MANAGE_PAYROLL"), deletePayrollRun);
 
-// Employee — own payslips
+// Employee — own payslips & download request
 router.get("/my",                          protect, getMyPayslips);
+router.post("/run/:id/request-download",   protect, requestPayslipDownload);
+router.patch("/run/:id/approve-download",  protect, hasPermission("APPROVE_PAYROLL", "MANAGE_PAYROLL"), approvePayslipDownload);
+router.patch("/run/:id/reject-download",   protect, hasPermission("APPROVE_PAYROLL", "MANAGE_PAYROLL"), rejectPayslipDownload);
 
 export default router;
