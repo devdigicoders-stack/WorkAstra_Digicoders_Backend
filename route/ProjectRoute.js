@@ -8,6 +8,7 @@ import upload from "../middleware/multer.js";
 import {
     createProject, getProjects, getProjectById, updateProject, deleteProject,
     getFileBundles, createFileBundle, updateFileBundle, deleteFileBundle, updateBundleAccess,
+    addProjectPriceChange, deleteProjectPriceChange,
 } from "../controller/ProjectController.js";
 
 const router = express.Router();
@@ -111,11 +112,13 @@ router.get("/download-proxy", (req, res) => {
         }
     }
 });
-router.post("/", createProject);
+router.post("/", upload.single("finalProposal"), createProject);
 router.get("/", getProjects);
 router.get("/:id", getProjectById);
-router.put("/:id", updateProject);
+router.put("/:id", upload.single("finalProposal"), updateProject);
 router.delete("/:id", deleteProject);
+router.post("/:id/price-changes", upload.single("proposalPdf"), addProjectPriceChange);
+router.delete("/:id/price-changes/:changeId", deleteProjectPriceChange);
 
 router.get("/:id/bundles", getFileBundles);
 router.post("/:id/bundles", upload.array("files", 10), createFileBundle);

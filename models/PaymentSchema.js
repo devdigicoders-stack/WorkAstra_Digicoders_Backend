@@ -15,9 +15,37 @@ const PaymentSchema = new mongoose.Schema({
         ref: "Project",
         default: null
     },
+    billType: {
+        type: String,
+        enum: ["gst", "non_gst"],
+        default: "non_gst"
+    },
+    clientGstin: {
+        type: String,
+        trim: true,
+        uppercase: true,
+        default: ""
+    },
+    baseAmount: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null
+    },
+    gstRate: {
+        type: Number,
+        default: 0
+    },
+    gstAmount: {
+        type: mongoose.Schema.Types.Mixed,
+        default: 0
+    },
     amount: {
         type: mongoose.Schema.Types.Mixed,
         required: true
+    },
+    invoiceId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Invoice",
+        default: null
     },
     transactionId: {
         type: String,

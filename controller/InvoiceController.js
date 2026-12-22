@@ -8,7 +8,7 @@ const resolveCompanyId = async (req) => {
     return u?.companyId || null;
 };
 
-const nextInvoiceNumber = async (companyId, billType) => {
+export const nextInvoiceNumber = async (companyId, billType) => {
     const year = new Date().getFullYear();
     const prefix = billType === "gst" ? `DC-GST-${year}-` : `DC-BILL-${year}-`;
     const count = await Invoice.countDocuments({ companyId, billType });

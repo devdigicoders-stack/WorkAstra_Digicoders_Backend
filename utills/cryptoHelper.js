@@ -230,10 +230,14 @@ export const encryptPaymentRecord = (payment) => {
     const data = payment.toObject ? payment.toObject() : { ...payment };
 
     if (data.amount !== undefined && data.amount !== null) data.amount = encryptField(data.amount);
+    if (data.baseAmount !== undefined && data.baseAmount !== null) data.baseAmount = encryptField(data.baseAmount);
+    if (data.gstAmount !== undefined && data.gstAmount !== null) data.gstAmount = encryptField(data.gstAmount);
     if (data.transactionId !== undefined && data.transactionId !== null) data.transactionId = encryptField(data.transactionId);
 
     if (payment.toObject) {
         payment.amount = data.amount;
+        if (data.baseAmount !== undefined) payment.baseAmount = data.baseAmount;
+        if (data.gstAmount !== undefined) payment.gstAmount = data.gstAmount;
         payment.transactionId = data.transactionId;
         return payment;
     }
@@ -250,6 +254,8 @@ export const decryptPaymentRecord = (payment) => {
     const obj = payment.toObject ? payment.toObject() : { ...payment };
 
     if (obj.amount !== undefined) obj.amount = decryptField(obj.amount);
+    if (obj.baseAmount !== undefined && obj.baseAmount !== null) obj.baseAmount = decryptField(obj.baseAmount);
+    if (obj.gstAmount !== undefined && obj.gstAmount !== null) obj.gstAmount = decryptField(obj.gstAmount);
     if (obj.transactionId !== undefined) obj.transactionId = decryptField(obj.transactionId);
 
     if (obj.projectId && typeof obj.projectId === "object") {
@@ -268,10 +274,12 @@ export const encryptProjectRecord = (project) => {
 
     const data = project.toObject ? project.toObject() : { ...project };
 
+    if (data.basePrice !== undefined && data.basePrice !== null) data.basePrice = encryptField(data.basePrice);
     if (data.price !== undefined && data.price !== null) data.price = encryptField(data.price);
     if (data.receivedAmount !== undefined && data.receivedAmount !== null) data.receivedAmount = encryptField(data.receivedAmount);
 
     if (project.toObject) {
+        if (data.basePrice !== undefined) project.basePrice = data.basePrice;
         project.price = data.price;
         project.receivedAmount = data.receivedAmount;
         return project;
@@ -288,6 +296,7 @@ export const decryptProjectRecord = (project) => {
 
     const obj = project.toObject ? project.toObject() : { ...project };
 
+    if (obj.basePrice !== undefined && obj.basePrice !== null) obj.basePrice = decryptField(obj.basePrice);
     if (obj.price !== undefined) obj.price = decryptField(obj.price);
     if (obj.receivedAmount !== undefined) obj.receivedAmount = decryptField(obj.receivedAmount);
 

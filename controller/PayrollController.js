@@ -4,6 +4,7 @@ import Attendance from "../models/AttendanceSchema.js";
 import LeaveApplication from "../models/LeaveApplicationSchema.js";
 import LeaveType from "../models/leaveTypeSchema.js";
 import User from "../models/UserSchema.js";
+import Role from "../models/roleSchema.js";
 import Holiday from "../models/HolidaySchema.js";
 import PenaltyDate from "../models/PenaltyDateSchema.js";
 import { createNotification } from "../utills/notificationHelper.js";
@@ -264,7 +265,7 @@ export const generatePayroll = async (req, res) => {
 // GET /api/payroll/run?month=2025-06
 export const getPayrollRuns = async (req, res) => {
     try {
-        const { month, status, userId, companyId } = req.query;
+        const { month, status, userId, companyId, downloadStatus } = req.query;
         const reqUser = await User.findById(req.user.userId).select("companyId role").populate("role", "name");
         const filter = {};
 
@@ -303,6 +304,11 @@ export const getPayrollRuns = async (req, res) => {
 
         if (month) filter.month = month;
         if (status) filter.status = status;
+        if (downloadStatus === "any") {
+            filter.downloadStatus = { $in: ["requested", "approved", "rejected"] };
+        } else if (downloadStatus) {
+            filter.downloadStatus = downloadStatus;
+        }
 
         const runs = await PayrollRun.find(filter)
             .populate({

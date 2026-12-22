@@ -1,3 +1,7 @@
+import fs from "fs";
+import path from "path";
+import http from "http";
+import https from "https";
 import Quote from "../models/QuoteSchema.js";
 import Lead from "../models/LeadSchema.js";
 import LeadFieldConfig from "../models/LeadFieldConfigSchema.js";
@@ -19,11 +23,65 @@ import {
 } from "../config/quoteEmailTemplates.js";
 import EnvData from "../config/EnvData.js";
 import { uploadToCloudinary } from "../middleware/multer.js";
+import { decryptField } from "../utills/cryptoHelper.js";
 
 const VALID_STATUSES = ["draft", "sent", "accepted", "rejected"];
 
 const getClientBaseUrl = () =>
     (EnvData.CLIENT_URL || "http://localhost:5173").split(",")[0].trim();
+
+/** Load uploaded PDF file bytes from local uploads/ or remote http(s) URL. */
+const loadUploadedProposalPdfBuffer = async (proposalPdf) => {
+    const rawUrl = String(proposalPdf?.url || "").trim();
+    const uploadBaseDir = path.resolve(process.cwd(), "uploads");
+
+    const candidates = [];
+    if (proposalPdf?.publicId) {
+        candidates.push(path.resolve(uploadBaseDir, path.basename(String(proposalPdf.publicId))));
+    }
+    if (rawUrl) {
+        const cleanUrl = rawUrl.split("?")[0];
+        if (cleanUrl.includes("/uploads/")) {
+            const rel = cleanUrl.substring(cleanUrl.indexOf("/uploads/") + "/uploads/".length);
+            candidates.push(path.resolve(uploadBaseDir, rel));
+        } else if (cleanUrl.startsWith("uploads/")) {
+            candidates.push(path.resolve(uploadBaseDir, cleanUrl.substring("uploads/".length)));
+        } else if (!/^https?:\/\//i.test(cleanUrl)) {
+            candidates.push(path.resolve(uploadBaseDir, path.basename(cleanUrl)));
+        }
+    }
+
+    for (const filePath of candidates) {
+        if (filePath.startsWith(uploadBaseDir) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+            return fs.readFileSync(filePath);
+        }
+    }
+
+    if (/^https?:\/\//i.test(rawUrl)) {
+        return new Promise((resolve, reject) => {
+            const fetchUrl = (target, hops = 0) => {
+                if (hops > 5) return reject(new Error("Too many redirects fetching PDF"));
+                const client = target.startsWith("https://") ? https : http;
+                client.get(target, (resp) => {
+                    if ([301, 302, 307, 308].includes(resp.statusCode) && resp.headers.location) {
+                        resp.resume();
+                        return fetchUrl(new URL(resp.headers.location, target).toString(), hops + 1);
+                    }
+                    if (resp.statusCode >= 400) {
+                        resp.resume();
+                        return reject(new Error(`Failed to fetch PDF (HTTP ${resp.statusCode})`));
+                    }
+                    const chunks = [];
+                    resp.on("data", (c) => chunks.push(c));
+                    resp.on("end", () => resolve(Buffer.concat(chunks)));
+                }).on("error", reject);
+            };
+            fetchUrl(rawUrl);
+        });
+    }
+
+    throw new Error("Uploaded proposal PDF file not found on server");
+};
 
 const quotePopulate = [
     { path: "leadId", select: "orgName contactPerson email contactNumber address status customFields" },
@@ -666,25 +724,45 @@ export const sendQuoteToCustomer = async (req, res) => {
         const bodyText = applyQuotePlaceholders(bodyRaw, ctx);
         const emailHtml = quoteEmailBodyToHtml(bodyText);
 
-        const quoteHtml = await buildQuoteHtmlForQuote(quote);
-
         let pdfBuffer;
-        try {
-            pdfBuffer = await generateQuotePdfBuffer(quoteHtml);
-        } catch (pdfErr) {
-            console.error("PDF generation failed:", pdfErr);
-            const detail = pdfErr?.message || "";
-            const needsChrome =
-                /chrome|chromium|puppeteer|not found/i.test(detail);
-            return res.status(500).json({
-                message: needsChrome
-                    ? `${detail} Run in server folder: npm run install:chrome`
-                    : `Failed to generate quote PDF. ${detail}`.trim(),
-                success: false,
-            });
-        }
+        let pdfFilename;
+        if (quote.proposalPdf?.url) {
+            try {
+                pdfBuffer = await loadUploadedProposalPdfBuffer(quote.proposalPdf);
+                const rawName = String(quote.proposalPdf.name || "").trim();
+                if (rawName) {
+                    const safeBase = rawName.replace(/[^\w\s.-]/g, "_");
+                    pdfFilename = safeBase.toLowerCase().endsWith(".pdf") ? safeBase : `${safeBase}.pdf`;
+                } else {
+                    pdfFilename = sanitizePdfFilename(quote.title || quote.systemName);
+                }
+            } catch (uploadReadErr) {
+                console.error("Failed to load uploaded proposal PDF:", uploadReadErr);
+                return res.status(500).json({
+                    message: uploadReadErr?.message || "Failed to read uploaded proposal PDF",
+                    success: false,
+                });
+            }
+        } else {
+            const quoteHtml = await buildQuoteHtmlForQuote(quote);
 
-        const pdfFilename = sanitizePdfFilename(quote.systemName);
+            try {
+                pdfBuffer = await generateQuotePdfBuffer(quoteHtml);
+            } catch (pdfErr) {
+                console.error("PDF generation failed:", pdfErr);
+                const detail = pdfErr?.message || "";
+                const needsChrome =
+                    /chrome|chromium|puppeteer|not found/i.test(detail);
+                return res.status(500).json({
+                    message: needsChrome
+                        ? `${detail} Run in server folder: npm run install:chrome`
+                        : `Failed to generate quote PDF. ${detail}`.trim(),
+                    success: false,
+                });
+            }
+
+            pdfFilename = sanitizePdfFilename(quote.systemName);
+        }
 
         const mailResult = await sendMail({
             email: to,
@@ -905,8 +983,13 @@ export const getClientQuotes = async (req, res) => {
             ],
             isDeleted: false
         })
-            .select("_id name price status leadId createdAt")
+            .select("_id name price status leadId finalProposal createdAt")
             .lean();
+
+        const decryptedProjects = projects.map(p => ({
+            ...p,
+            price: decryptField(p.price),
+        }));
 
         const leadIds = [];
         projects.forEach(p => {
@@ -949,7 +1032,7 @@ export const getClientQuotes = async (req, res) => {
         res.status(200).json({
             success: true,
             quotes: quotesWithProject,
-            projects
+            projects: decryptedProjects
         });
     } catch (error) {
         console.error("Error fetching client quotes:", error);

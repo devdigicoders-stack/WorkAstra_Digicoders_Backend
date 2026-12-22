@@ -25,6 +25,7 @@ import QuoteRoute from './route/QuoteRoute.js'
 import QuoteProfileRoute from './route/QuoteProfileRoute.js'
 import InvoiceRoute from './route/InvoiceRoute.js'
 import ExpenseRoute from './route/ExpenseRoute.js'
+import WhatsAppRoute from './route/WhatsAppRoute.js'
 import cookieParser from 'cookie-parser'
 import { startScheduler } from './utills/scheduler.js'
 import { ensureCompanyPins } from './utills/ensureCompanyPins.js'
@@ -118,6 +119,7 @@ app.use('/api/penalty-dates', PenaltyDateRoute);
 app.use('/api/branches', BranchRoute);
 app.use('/api/invoices', InvoiceRoute);
 app.use('/api/expenses', ExpenseRoute);
+app.use('/api/whatsapp', WhatsAppRoute);
 
 app.get('/', (req, res) => {
     res.send("API is running")

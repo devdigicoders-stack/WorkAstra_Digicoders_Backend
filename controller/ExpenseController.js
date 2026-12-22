@@ -1,7 +1,6 @@
 import ExpenseHead from "../models/ExpenseHeadSchema.js";
 import Expense from "../models/ExpenseSchema.js";
 import Invoice from "../models/InvoiceSchema.js";
-import Payment from "../models/PaymentSchema.js";
 import PayrollRun from "../models/PayrollRunSchema.js";
 import User from "../models/UserSchema.js";
 import { decryptField } from "../utills/cryptoHelper.js";
@@ -121,21 +120,13 @@ export const getProfitAndLoss = async (req, res) => {
         const month = req.query.month || new Date().toISOString().slice(0, 7);
         const companyFilter = req.user.role !== "super_admin" && companyId ? { companyId } : {};
 
-        const [expenses, invoices, approvedPayments, payrollRuns] = await Promise.all([
+        const [expenses, invoices, payrollRuns] = await Promise.all([
             Expense.find({ ...companyFilter, isDeleted: false, date: { $regex: `^${month}` } }).sort({ date: -1, createdAt: -1 }).lean(),
             Invoice.find({ ...companyFilter, isDeleted: false, status: { $ne: "cancelled" } }).lean(),
-            Payment.find({
-                ...companyFilter,
-                status: "approved",
-                createdAt: {
-                    $gte: new Date(`${month}-01T00:00:00.000Z`),
-                    $lte: new Date(`${month}-31T23:59:59.999Z`),
-                },
-            }).lean(),
             PayrollRun.find({ ...companyFilter, month, status: { $in: ["approved", "paid"] } }).lean(),
         ]);
 
-        // 1. Income from Invoice part-payments received in this month
+        // 1. Income from GST & Non-GST Invoice payments received in this month
         let gstIncome = 0;
         let nonGstIncome = 0;
         const dailyMap = new Map();
@@ -158,16 +149,7 @@ export const getProfitAndLoss = async (req, res) => {
             }
         }
 
-        // 2. Income from approved Project Milestone Payments (Payments module)
-        let milestoneIncome = 0;
-        for (const pay of approvedPayments) {
-            const amt = Number(decryptField(pay.amount)) || 0;
-            milestoneIncome += amt;
-            const dStr = new Date(pay.reviewedAt || pay.createdAt).toISOString().split("T")[0];
-            addDaily(dStr, amt, 0);
-        }
-
-        // 3. Manual & Ad Expenses + Head-wise breakdown
+        // 2. Manual & Ad Expenses + Head-wise breakdown
         let manualExpenseTotal = 0;
         let adExpenseTotal = 0;
         const headBreakdownMap = new Map();
@@ -190,7 +172,7 @@ export const getProfitAndLoss = async (req, res) => {
             headBreakdownMap.set("Employee Salaries (Auto)", salaryExpenseTotal);
         }
 
-        const totalIncome = parseFloat((gstIncome + nonGstIncome + milestoneIncome).toFixed(2));
+        const totalIncome = parseFloat((gstIncome + nonGstIncome).toFixed(2));
         const totalExpense = parseFloat((manualExpenseTotal + salaryExpenseTotal).toFixed(2));
         const netProfit = parseFloat((totalIncome - totalExpense).toFixed(2));
 
@@ -207,7 +189,6 @@ export const getProfitAndLoss = async (req, res) => {
                 totalIncome,
                 gstIncome: parseFloat(gstIncome.toFixed(2)),
                 nonGstIncome: parseFloat(nonGstIncome.toFixed(2)),
-                milestoneIncome: parseFloat(milestoneIncome.toFixed(2)),
                 totalExpense,
                 manualExpenseTotal: parseFloat(manualExpenseTotal.toFixed(2)),
                 adExpenseTotal: parseFloat(adExpenseTotal.toFixed(2)),

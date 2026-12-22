@@ -125,9 +125,15 @@ export const checkIn = async (req, res) => {
         if (!user) return res.status(404).json({ message: "User not found", success: false });
 
         // ── Geofence check (Branch level) ──
-        if (latitude && longitude) {
-            const branch = user.branch ? await Branch.findById(user.branch) : null;
-            if (branch?.isActive && branch?.location?.latitude) {
+        if (user.branch) {
+            const branch = await Branch.findById(user.branch);
+            if (branch?.isActive && branch?.location?.latitude != null && branch?.location?.longitude != null) {
+                if (latitude == null || longitude == null) {
+                    return res.status(400).json({
+                        message: "Location is required to verify check-in within branch radius.",
+                        success: false
+                    });
+                }
                 const dist = haversineDistance(branch.location.latitude, branch.location.longitude, latitude, longitude);
                 if (dist > branch.geofenceRadius) {
                     return res.status(403).json({
@@ -188,7 +194,7 @@ export const checkIn = async (req, res) => {
             existing.checkOut = null; // open again
             existing.deviceType = deviceType;
             existing.deviceDetails = deviceDetails;
-            if (!existing.checkInLocation?.latitude && (latitude != null || longitude != null || address)) {
+            if (existing.checkInLocation?.latitude == null && (latitude != null || longitude != null || address)) {
                 existing.checkInLocation = { latitude, longitude, address };
             }
             if (!existing.workShiftId && shift?._id) existing.workShiftId = shift._id;
@@ -261,8 +267,8 @@ export const checkOut = async (req, res) => {
         // ── Geofence check (Branch level) ──
         if (user.branch) {
             const branch = await Branch.findById(user.branch);
-            if (branch?.isActive && branch?.location?.latitude) {
-                if (!latitude || !longitude) {
+            if (branch?.isActive && branch?.location?.latitude != null && branch?.location?.longitude != null) {
+                if (latitude == null || longitude == null) {
                     return res.status(400).json({
                         message: "Location is required to verify check-out within branch radius.",
                         success: false

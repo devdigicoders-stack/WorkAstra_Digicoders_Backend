@@ -2,7 +2,7 @@ import Project from "../models/ProjectSchema.js";
 import Task from "../models/TaskSchema.js";
 import { createNotification } from "../utills/notificationHelper.js";
 import cloudinary from "../utills/cloudinary.js";
-import { uploadManyToCloudinary } from "../middleware/multer.js";
+import { uploadToCloudinary, uploadManyToCloudinary } from "../middleware/multer.js";
 import { getSubordinateIds } from "../utills/hierarchyHelper.js";
 import { encryptField, decryptField, encryptProjectRecord, decryptProjectRecord } from "../utills/cryptoHelper.js";
 
@@ -17,6 +17,13 @@ const canViewProjectPrice = (req) => {
     if (roleName === "super_admin" || roleName === "admin" || roleName === "client") return true;
     const perms = req.user?.permissions || [];
     return perms.some(p => ["MANAGE_PAYMENTS", "CREATE_PROJECT", "VIEW_ALL_PROJECTS"].includes(p));
+};
+
+const canManageProjectPriceChanges = (req) => {
+    const roleName = (req.user?.role || "").toLowerCase();
+    if (roleName === "super_admin" || roleName === "admin") return true;
+    const perms = req.user?.permissions || [];
+    return perms.some(p => ["CREATE_PROJECT", "UPDATE_PROJECT", "MANAGE_PAYMENTS"].includes(p));
 };
 
 const populateBundles = (query) => query.populate([
@@ -40,30 +47,70 @@ const canEditBundle = (bundle, userId, admin) => {
     return entry?.permission === "read_write";
 };
 
+const parseIdArray = (val) => {
+    if (Array.isArray(val)) return val.filter(Boolean);
+    if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (!trimmed) return [];
+        try {
+            const parsed = JSON.parse(trimmed);
+            return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+        } catch {
+            return trimmed.split(",").map(s => s.trim()).filter(Boolean);
+        }
+    }
+    return [];
+};
+
 // ── CRUD ──────────────────────────────────────────────────────────────────────
 
 export const createProject = async (req, res) => {
     try {
         const { name, description, status, startDate, endDate, price, members, companyId, clientIds } = req.body;
+        if (!name?.trim()) {
+            return res.status(400).json({ success: false, message: "Project name is required" });
+        }
+        const numericPrice = Number(price);
+        if (!price || isNaN(numericPrice) || numericPrice <= 0) {
+            return res.status(400).json({ success: false, message: "Project price is required and must be greater than 0" });
+        }
+        if (!req.file) {
+            return res.status(400).json({ success: false, message: "Final proposal PDF is required" });
+        }
+
+        const uploadedProposal = await uploadToCloudinary(req.file, "digicoders/hrmsv2/project_proposals");
+        const memberList = parseIdArray(members);
+        const clientList = parseIdArray(clientIds);
+
         // Default to the main company if super_admin doesn't provide one
         const projectCompanyId = req.user.role === "super_admin" 
             ? (companyId || req.user.company || "6a4c92d17d320da930b38f01") 
             : req.user.company;
         const project = await Project.create({
-            name, description, status, startDate, endDate,
-            price: encryptField(Number(price) || 0),
+            name: name.trim(),
+            description,
+            status: status || "active",
+            startDate: startDate || null,
+            endDate: endDate || null,
+            basePrice: encryptField(numericPrice),
+            price: encryptField(numericPrice),
             receivedAmount: encryptField(0),
-            members: members || [],
+            members: memberList,
             companyId: projectCompanyId,
-            clientIds: clientIds || [],
+            clientIds: clientList,
+            finalProposal: {
+                url: uploadedProposal.url,
+                publicId: uploadedProposal.publicId,
+                name: req.file.originalname,
+            },
             createdBy: req.user.userId,
         });
 
-        if (members && members.length > 0) {
+        if (memberList.length > 0) {
             await createNotification({
-                userId: members,
+                userId: memberList,
                 title: "New Project Assigned",
-                message: `You have been added to the project "${name}"`,
+                message: `You have been added to the project "${name.trim()}"`,
                 type: "system",
                 createdBy: req.user.userId
             });
@@ -113,6 +160,7 @@ export const getProjects = async (req, res) => {
             .populate("createdBy", "firstName lastName profilePic")
             .populate("members", "firstName lastName profilePic")
             .populate("clientIds", "firstName lastName profilePic email")
+            .populate("priceChanges.createdBy", "firstName lastName")
             .sort({ createdAt: -1 });
 
         // Aggregate task stats for these projects
@@ -136,8 +184,10 @@ export const getProjects = async (req, res) => {
         const enrichedProjects = projects.map(p => {
             const pObj = decryptProjectRecord(p);
             if (!showPrice) {
+                delete pObj.basePrice;
                 delete pObj.price;
                 delete pObj.receivedAmount;
+                delete pObj.priceChanges;
             }
             const stats = taskMap[p._id.toString()] || { total: 0, done: 0, pending: 0 };
             pObj.tasksCount = stats.total;
@@ -158,7 +208,8 @@ export const getProjectById = async (req, res) => {
         const project = await Project.findOne({ _id: req.params.id, isDeleted: false })
             .populate("createdBy", "firstName lastName profilePic")
             .populate("members", "firstName lastName profilePic email")
-            .populate("clientIds", "firstName lastName profilePic email");
+            .populate("clientIds", "firstName lastName profilePic email")
+            .populate("priceChanges.createdBy", "firstName lastName");
         if (!project) return res.status(404).json({ success: false, message: "Project not found" });
 
         const userId = req.user.userId;
@@ -173,8 +224,10 @@ export const getProjectById = async (req, res) => {
 
         const pObj = decryptProjectRecord(project);
         if (!canViewProjectPrice(req)) {
+            delete pObj.basePrice;
             delete pObj.price;
             delete pObj.receivedAmount;
+            delete pObj.priceChanges;
         }
         res.json({ success: true, data: pObj });
     } catch (err) {
@@ -185,19 +238,44 @@ export const getProjectById = async (req, res) => {
 export const updateProject = async (req, res) => {
     try {
         const updateData = { ...req.body, updatedBy: req.user.userId };
+        delete updateData.finalProposal;
+
+        if (req.body.members !== undefined) {
+            updateData.members = parseIdArray(req.body.members);
+        }
+        if (req.body.clientIds !== undefined) {
+            updateData.clientIds = parseIdArray(req.body.clientIds);
+        }
+
         if (!canViewProjectPrice(req)) {
             delete updateData.price;
             delete updateData.receivedAmount;
         } else {
             if (updateData.price !== undefined) {
-                updateData.price = encryptField(Number(updateData.price) || 0);
+                const numericPrice = Number(updateData.price);
+                if (isNaN(numericPrice) || numericPrice <= 0) {
+                    return res.status(400).json({ success: false, message: "Project price must be greater than 0" });
+                }
+                updateData.price = encryptField(numericPrice);
             }
             if (updateData.receivedAmount !== undefined) {
                 updateData.receivedAmount = encryptField(Number(updateData.receivedAmount) || 0);
             }
         }
 
+        if (req.file) {
+            const uploadedProposal = await uploadToCloudinary(req.file, "digicoders/hrmsv2/project_proposals");
+            updateData.finalProposal = {
+                url: uploadedProposal.url,
+                publicId: uploadedProposal.publicId,
+                name: req.file.originalname,
+            };
+        }
+
         const existing = await Project.findById(req.params.id);
+        if (updateData.price !== undefined && existing && (!existing.priceChanges || existing.priceChanges.length === 0)) {
+            updateData.basePrice = updateData.price;
+        }
         const project = await Project.findByIdAndUpdate(
             req.params.id, updateData, { returnDocument: 'after' }
         );
@@ -233,10 +311,146 @@ export const updateProject = async (req, res) => {
 
         const pObj = decryptProjectRecord(project);
         if (!canViewProjectPrice(req)) {
+            delete pObj.basePrice;
             delete pObj.price;
             delete pObj.receivedAmount;
+            delete pObj.priceChanges;
         }
         res.json({ success: true, data: pObj });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+export const addProjectPriceChange = async (req, res) => {
+    try {
+        if (!canManageProjectPriceChanges(req)) {
+            return res.status(403).json({ success: false, message: "Only Admin or Project Manager can revise project cost" });
+        }
+
+        const { type = "addition", title, amount, note = "", date, reopenProject } = req.body;
+        if (!title?.trim()) {
+            return res.status(400).json({ success: false, message: "Module / change title is required" });
+        }
+        const amt = parseFloat(Number(amount).toFixed(2));
+        if (!amt || Number.isNaN(amt) || amt <= 0) {
+            return res.status(400).json({ success: false, message: "Valid amount greater than 0 is required" });
+        }
+        const changeType = type === "deduction" ? "deduction" : "addition";
+
+        const project = await Project.findOne({ _id: req.params.id, isDeleted: false });
+        if (!project) {
+            return res.status(404).json({ success: false, message: "Project not found" });
+        }
+
+        const currentPrice = Number(decryptField(project.price)) || 0;
+        if (project.basePrice === null || project.basePrice === undefined || project.basePrice === "") {
+            project.basePrice = encryptField(currentPrice);
+        }
+
+        const delta = changeType === "deduction" ? -amt : amt;
+        const newPrice = parseFloat((currentPrice + delta).toFixed(2));
+        if (newPrice < 0) {
+            return res.status(400).json({ success: false, message: "Deduction cannot reduce project price below ₹0" });
+        }
+
+        let proposalPdf = { url: null, publicId: null, name: null };
+        if (req.file) {
+            const uploaded = await uploadToCloudinary(req.file, "digicoders/hrmsv2/project_proposals");
+            proposalPdf = {
+                url: uploaded.url,
+                publicId: uploaded.publicId,
+                name: req.file.originalname,
+            };
+        }
+
+        const istDate = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split("T")[0];
+        project.priceChanges.push({
+            type: changeType,
+            title: title.trim(),
+            amount: amt,
+            note: (note || "").trim(),
+            proposalPdf,
+            date: date || istDate,
+            previousPrice: currentPrice,
+            newPrice,
+            createdBy: req.user.userId,
+        });
+        project.price = encryptField(newPrice);
+
+        const shouldReopen = reopenProject === true || reopenProject === "true";
+        if (shouldReopen && changeType === "addition" && project.status === "completed") {
+            project.status = "active";
+        }
+
+        await project.save();
+
+        // Notify clients & project members about scope/cost update
+        try {
+            const notifyUsers = [
+                ...(project.clientIds || []),
+                ...(project.members || []),
+            ]
+                .map(u => u.toString())
+                .filter((v, i, a) => v !== String(req.user.userId) && a.indexOf(v) === i);
+
+            if (notifyUsers.length > 0) {
+                const sign = changeType === "deduction" ? "-" : "+";
+                await createNotification({
+                    userId: notifyUsers,
+                    title: `Project Scope Updated: ${project.name}`,
+                    message: `${title.trim()} (${sign}₹${amt.toLocaleString("en-IN")}). Updated Deal Value: ₹${newPrice.toLocaleString("en-IN")}.`,
+                    type: "system",
+                    createdBy: req.user.userId,
+                });
+            }
+        } catch (notifErr) {
+            console.error("Notification error in addProjectPriceChange:", notifErr);
+        }
+
+        const updated = await Project.findById(project._id)
+            .populate("createdBy", "firstName lastName profilePic")
+            .populate("members", "firstName lastName profilePic email")
+            .populate("clientIds", "firstName lastName profilePic email")
+            .populate("priceChanges.createdBy", "firstName lastName");
+
+        res.status(201).json({
+            success: true,
+            message: changeType === "addition" ? "Module & price increase recorded" : "Deduction / discount recorded",
+            data: decryptProjectRecord(updated),
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+export const deleteProjectPriceChange = async (req, res) => {
+    try {
+        if (!canManageProjectPriceChanges(req)) {
+            return res.status(403).json({ success: false, message: "Permission denied" });
+        }
+
+        const project = await Project.findOne({ _id: req.params.id, isDeleted: false });
+        if (!project) return res.status(404).json({ success: false, message: "Project not found" });
+
+        const entry = project.priceChanges.id(req.params.changeId);
+        if (!entry) return res.status(404).json({ success: false, message: "Price change entry not found" });
+
+        const currentPrice = Number(decryptField(project.price)) || 0;
+        const revertDelta = entry.type === "deduction" ? Number(entry.amount) : -Number(entry.amount);
+        const revertedPrice = Math.max(0, parseFloat((currentPrice + revertDelta).toFixed(2)));
+
+        entry.deleteOne();
+        project.price = encryptField(revertedPrice);
+        await project.save();
+
+        const updated = await Project.findById(project._id)
+            .populate("createdBy", "firstName lastName profilePic")
+            .populate("members", "firstName lastName profilePic email")
+            .populate("clientIds", "firstName lastName profilePic email")
+            .populate("priceChanges.createdBy", "firstName lastName");
+
+        res.json({ success: true, message: "Price revision reverted", data: decryptProjectRecord(updated) });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }

@@ -8,6 +8,53 @@ import { encryptField } from "../utills/cryptoHelper.js";
 // companyId comes from JWT — no extra DB call needed
 const cid = (req) => req.user.company;
 
+const isDoneStatus = (s) => s === "Sent to Project Team" || s === "Project Done";
+
+/** Create or sync a Project linked to a Lead when it reaches a done/project-team status. */
+const syncProjectForLead = async (lead, { dealPrice, companyId, userId, forcePriceSync = false }) => {
+    const { default: Project } = await import("../models/ProjectSchema.js");
+    const existingProject = await Project.findOne({ leadId: lead._id });
+
+    if (isDoneStatus(lead.status)) {
+        const priceVal = Number(dealPrice !== undefined ? dealPrice : (lead.dealPrice || 0));
+        if (!existingProject) {
+            const { default: Quote } = await import("../models/QuoteSchema.js");
+            const latestPdfQuote = await Quote.findOne({
+                leadId: lead._id,
+                "proposalPdf.url": { $ne: null }
+            }).sort({ createdAt: -1 }).select("proposalPdf").lean();
+
+            await Project.create({
+                name: lead.orgName || `Project for ${lead.contactNumber}`,
+                description: `Automatically created from Lead: ${lead.orgName}`,
+                status: "active",
+                basePrice: encryptField(priceVal),
+                price: encryptField(priceVal),
+                receivedAmount: encryptField(0),
+                companyId: lead.companyId || companyId,
+                members: [], // User requested to leave members empty for manual assignment
+                clientIds: [], // User requested to leave clients empty for manual assignment
+                finalProposal: latestPdfQuote?.proposalPdf?.url ? {
+                    url: latestPdfQuote.proposalPdf.url,
+                    publicId: latestPdfQuote.proposalPdf.publicId || null,
+                    name: latestPdfQuote.proposalPdf.name || "Proposal.pdf",
+                } : { url: null, publicId: null, name: null },
+                leadId: lead._id,
+                createdBy: userId
+            });
+        } else if (priceVal > 0 || forcePriceSync) {
+            existingProject.price = encryptField(priceVal);
+            await existingProject.save();
+        }
+        return;
+    }
+
+    if (forcePriceSync && existingProject) {
+        existingProject.price = encryptField(Number(dealPrice) || 0);
+        await existingProject.save();
+    }
+};
+
 // ── GET /api/leads?search=&status=&assignedTo=&companyId=&page=1&limit=20 ───
 export const getLeads = async (req, res) => {
     try {
@@ -131,6 +178,14 @@ export const createLead = async (req, res) => {
             createdBy:     req.user.userId,
         });
 
+        if (isDoneStatus(lead.status)) {
+            await syncProjectForLead(lead, {
+                dealPrice: lead.dealPrice,
+                companyId: targetCompanyId,
+                userId: req.user.userId
+            });
+        }
+
         if (assignedTo) {
             await createNotification({
                 userId: assignedTo,
@@ -223,38 +278,16 @@ export const updateLead = async (req, res) => {
             });
         }
 
-        // Auto-create project if status changed to "Sent to Project Team" or "Project Done"
-        const isDoneStatus = (s) => s === "Sent to Project Team" || s === "Project Done";
-        if ($set.status && isDoneStatus($set.status) && !isDoneStatus(current.status)) {
-            const { default: Project } = await import("../models/ProjectSchema.js");
-            const priceVal = Number($set.dealPrice !== undefined ? $set.dealPrice : (lead.dealPrice || req.body.dealPrice || 0));
-
-            // Check if project already exists for this lead
-            let existingProject = await Project.findOne({ leadId: lead._id });
-            if (!existingProject) {
-                await Project.create({
-                    name: lead.orgName || `Project for ${lead.contactNumber}`,
-                    description: `Automatically created from Lead: ${lead.orgName}`,
-                    status: "active",
-                    price: encryptField(priceVal),
-                    receivedAmount: encryptField(0),
-                    companyId: lead.companyId || req.user.company,
-                    members: [], // User requested to leave members empty for manual assignment
-                    clientIds: [], // User requested to leave clients empty for manual assignment
-                    leadId: lead._id,
-                    createdBy: req.user.userId
-                });
-            } else if (priceVal > 0) {
-                existingProject.price = encryptField(priceVal);
-                await existingProject.save();
-            }
-        } else if ($set.dealPrice !== undefined) {
-            const { default: Project } = await import("../models/ProjectSchema.js");
-            const existingProject = await Project.findOne({ leadId: lead._id });
-            if (existingProject) {
-                existingProject.price = encryptField(Number($set.dealPrice) || 0);
-                await existingProject.save();
-            }
+        // Auto-create project if status is "Sent to Project Team" or "Project Done", or sync dealPrice
+        const enteredDoneStatus = Boolean($set.status && isDoneStatus($set.status) && !isDoneStatus(current.status));
+        if (enteredDoneStatus || $set.dealPrice !== undefined) {
+            const dealPriceVal = $set.dealPrice !== undefined ? $set.dealPrice : (lead.dealPrice || req.body.dealPrice || 0);
+            await syncProjectForLead(lead, {
+                dealPrice: dealPriceVal,
+                companyId: req.user.company,
+                userId: req.user.userId,
+                forcePriceSync: $set.dealPrice !== undefined
+            });
         }
 
         res.json({ lead, message: "Lead updated", success: true });
