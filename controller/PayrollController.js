@@ -137,10 +137,12 @@ export const generatePayroll = async (req, res) => {
                     toDate:   { $gte: `${month}-01` },
                 }).populate("leaveTypeId", "isPaid").lean();
 
-                let paidLeaveDays = 0;
+                // Company policy: 1 Paid Leave per month for every employee
+                let approvedPaidLeaveDays = 0;
                 approvedLeaves.forEach(l => {
-                    if (l.leaveTypeId?.isPaid) paidLeaveDays += l.days;
+                    if (l.leaveTypeId?.isPaid) approvedPaidLeaveDays += l.days;
                 });
+                const paidLeaveDays = Math.max(1, Math.min(1, approvedPaidLeaveDays || 1));
 
                 // Calculate Absent Days consistently so that (Present + Half + Absent) does not exceed Working Days
                 let calculatedAbsent = totalWorkingDays - presentDays - halfDays;
